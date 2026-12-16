@@ -43,20 +43,6 @@ function App() {
   const [vistaActual, setVistaActual] = useState('dashboard');
   const [menuAbierto, setMenuAbierto] = useState(false);
 
-  // Cambiar de vista, detener cámaras activas y cerrar menú móvil
-  const cambiarVista = (vista) => {
-    if (scannerRef.current) {
-      scannerRef.current.stop().catch(() => {});
-      setEscaneandoPOS(false);
-    }
-    if (scannerInvRef.current) {
-      scannerInvRef.current.stop().catch(() => {});
-      setEscaneandoInv(false);
-    }
-    setVistaActual(vista);
-    setMenuAbierto(false);
-  };
-
   // SuperAdmin Data
   const [listaBodegas, setListaBodegas] = useState([]);
   const [formNuevaTienda, setFormNuevaTienda] = useState({ nombre_tienda: '', usuario_admin: '', password: '' });
@@ -98,6 +84,39 @@ function App() {
   const [papeleraTrans, setPapeleraTrans] = useState([]);
   const [facturaSeleccionada, setFacturaSeleccionada] = useState(null);
   const [detallesFactura, setDetallesFactura] = useState([]);
+
+  const limpiarEscaneres = () => {
+    try {
+      if (scannerRef.current) {
+        if (scannerRef.current.isScanning) {
+          scannerRef.current.stop().catch(() => {});
+        }
+        scannerRef.current = null;
+      }
+    } catch (e) {
+      scannerRef.current = null;
+    }
+    setEscaneandoPOS(false);
+
+    try {
+      if (scannerInvRef.current) {
+        if (scannerInvRef.current.isScanning) {
+          scannerInvRef.current.stop().catch(() => {});
+        }
+        scannerInvRef.current = null;
+      }
+    } catch (e) {
+      scannerInvRef.current = null;
+    }
+    setEscaneandoInv(false);
+  };
+
+  // Cambiar de vista de forma segura sin que un error de cámara bloquee la navegación
+  const cambiarVista = (vista) => {
+    limpiarEscaneres();
+    setVistaActual(vista);
+    setMenuAbierto(false);
+  };
 
   useEffect(() => {
     if (logeado) {
@@ -149,10 +168,7 @@ function App() {
   };
 
   const cerrarSesion = () => {
-    if (scannerRef.current) scannerRef.current.stop().catch(() => {});
-    if (scannerInvRef.current) scannerInvRef.current.stop().catch(() => {});
-    setEscaneandoPOS(false);
-    setEscaneandoInv(false);
+    limpiarEscaneres();
     setLogeado(false);
     setEsSuperAdmin(false);
     setUsuario('');
@@ -396,7 +412,10 @@ function App() {
           { facingMode: 'environment' },
           { fps: 10, qrbox: 250 },
           (decodedText) => {
-            scanner.stop();
+            try {
+              if (scanner.isScanning) scanner.stop().catch(() => {});
+            } catch (e) {}
+            scannerRef.current = null;
             setEscaneandoPOS(false);
             const encontrado = productos.find(
               (p) => p.codigo === decodedText || p.codigo.toLowerCase() === decodedText.toLowerCase()
@@ -408,13 +427,23 @@ function App() {
         )
         .catch(() => {
           alert('No se pudo abrir cámara.');
+          scannerRef.current = null;
           setEscaneandoPOS(false);
         });
     }, 100);
   };
 
   const detenerEscanner = () => {
-    if (scannerRef.current) scannerRef.current.stop().catch(() => {});
+    try {
+      if (scannerRef.current) {
+        if (scannerRef.current.isScanning) {
+          scannerRef.current.stop().catch(() => {});
+        }
+        scannerRef.current = null;
+      }
+    } catch (e) {
+      scannerRef.current = null;
+    }
     setEscaneandoPOS(false);
   };
 
@@ -428,7 +457,10 @@ function App() {
           { facingMode: 'environment' },
           { fps: 10, qrbox: 250 },
           (decodedText) => {
-            scanner.stop();
+            try {
+              if (scanner.isScanning) scanner.stop().catch(() => {});
+            } catch (e) {}
+            scannerInvRef.current = null;
             setEscaneandoInv(false);
             setFormCrear((prev) => ({ ...prev, codigo: decodedText }));
           },
@@ -436,13 +468,23 @@ function App() {
         )
         .catch(() => {
           alert('No se pudo abrir cámara.');
+          scannerInvRef.current = null;
           setEscaneandoInv(false);
         });
     }, 100);
   };
 
   const detenerEscannerInv = () => {
-    if (scannerInvRef.current) scannerInvRef.current.stop().catch(() => {});
+    try {
+      if (scannerInvRef.current) {
+        if (scannerInvRef.current.isScanning) {
+          scannerInvRef.current.stop().catch(() => {});
+        }
+        scannerInvRef.current = null;
+      }
+    } catch (e) {
+      scannerInvRef.current = null;
+    }
     setEscaneandoInv(false);
   };
 
@@ -573,13 +615,13 @@ function App() {
             <span className="store-badge">Panel Maestro SaaS</span>
           </div>
           <nav className="sidebar-nav">
-            <button className="nav-btn activo" onClick={() => cambiarVista('dashboard')}>
+            <button type="button" className="nav-btn activo" onClick={() => cambiarVista('dashboard')}>
               <Building2 size={18} />
               <span>Gestión de Clientes</span>
             </button>
           </nav>
           <div className="sidebar-footer">
-            <button className="btn-logout" onClick={cerrarSesion}>
+            <button type="button" className="btn-logout" onClick={cerrarSesion}>
               <LogOut size={18} />
               <span>Cerrar Sesión</span>
             </button>
@@ -588,7 +630,7 @@ function App() {
 
         <main className="panel-content">
           <div className="app-topbar">
-            <button className="topbar-menu-btn" onClick={() => setMenuAbierto(true)} aria-label="Abrir menú">
+            <button type="button" className="topbar-menu-btn" onClick={() => setMenuAbierto(true)} aria-label="Abrir menú">
               <Menu size={22} />
             </button>
             <span className="topbar-title">Bodex · Panel Maestro</span>
@@ -674,6 +716,7 @@ function App() {
                         <td>
                           <div className="action-group">
                             <button
+                              type="button"
                               className={b.estado === 'activo' ? 'btn-quitar' : 'btn-editar'}
                               onClick={() => cambiarEstadoTienda(b.id, b.estado)}
                             >
@@ -688,6 +731,7 @@ function App() {
                               )}
                             </button>
                             <button
+                              type="button"
                               className="btn-editar"
                               onClick={() => {
                                 const nuevaFecha = prompt(
@@ -699,7 +743,7 @@ function App() {
                             >
                               <Calendar size={14} /> Pago
                             </button>
-                            <button className="btn-quitar" onClick={() => borrarTiendaAdmin(b.id)}>
+                            <button type="button" className="btn-quitar" onClick={() => borrarTiendaAdmin(b.id)}>
                               <Trash2 size={14} /> Borrar
                             </button>
                           </div>
@@ -731,6 +775,7 @@ function App() {
         </div>
         <nav className="sidebar-nav">
           <button
+            type="button"
             className={vistaActual === 'dashboard' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('dashboard')}
           >
@@ -738,6 +783,7 @@ function App() {
             <span>Dashboard</span>
           </button>
           <button
+            type="button"
             className={vistaActual === 'tasa' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('tasa')}
           >
@@ -745,6 +791,7 @@ function App() {
             <span>Tasa Dólar</span>
           </button>
           <button
+            type="button"
             className={vistaActual === 'inventario' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('inventario')}
           >
@@ -752,6 +799,7 @@ function App() {
             <span>Inventario</span>
           </button>
           <button
+            type="button"
             className={vistaActual === 'pos' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('pos')}
           >
@@ -759,6 +807,7 @@ function App() {
             <span>Punto de Venta</span>
           </button>
           <button
+            type="button"
             className={vistaActual === 'simple' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('simple')}
           >
@@ -766,6 +815,7 @@ function App() {
             <span>Transacción Simple</span>
           </button>
           <button
+            type="button"
             className={vistaActual === 'movimientos' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('movimientos')}
           >
@@ -773,6 +823,7 @@ function App() {
             <span>Movimientos</span>
           </button>
           <button
+            type="button"
             className={vistaActual === 'papelera' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('papelera')}
           >
@@ -781,7 +832,7 @@ function App() {
           </button>
         </nav>
         <div className="sidebar-footer">
-          <button className="btn-logout" onClick={cerrarSesion}>
+          <button type="button" className="btn-logout" onClick={cerrarSesion}>
             <LogOut size={18} />
             <span>Salir</span>
           </button>
@@ -791,7 +842,7 @@ function App() {
       <main className="panel-content">
         {/* BARRA SUPERIOR FIJA ESTILO APP NATIVA */}
         <div className="app-topbar">
-          <button className="topbar-menu-btn" onClick={() => setMenuAbierto(true)} aria-label="Abrir menú">
+          <button type="button" className="topbar-menu-btn" onClick={() => setMenuAbierto(true)} aria-label="Abrir menú">
             <Menu size={22} />
           </button>
           <div className="topbar-info">
@@ -933,6 +984,7 @@ function App() {
 
             <div className="subnav-tabs">
               <button
+                type="button"
                 className={subInventario === 'crear' ? 'tab-btn activo' : 'tab-btn'}
                 onClick={() => setSubInventario('crear')}
               >
@@ -940,6 +992,7 @@ function App() {
                 <span>Crear</span>
               </button>
               <button
+                type="button"
                 className={subInventario === 'restock' ? 'tab-btn activo' : 'tab-btn'}
                 onClick={() => setSubInventario('restock')}
               >
@@ -947,6 +1000,7 @@ function App() {
                 <span>Restock</span>
               </button>
               <button
+                type="button"
                 className={subInventario === 'precios' ? 'tab-btn activo' : 'tab-btn'}
                 onClick={() => setSubInventario('precios')}
               >
@@ -1143,7 +1197,7 @@ function App() {
                           </span>
                         </td>
                         <td>
-                          <button className="btn-quitar" onClick={() => enviarA_Papelera('producto', p.id)}>
+                          <button type="button" className="btn-quitar" onClick={() => enviarA_Papelera('producto', p.id)}>
                             <Trash2 size={14} /> Papelera
                           </button>
                         </td>
@@ -1165,6 +1219,7 @@ function App() {
                   <h2>POS · Tasa {tasaGuardada} Bs.</h2>
                 </div>
                 <button
+                  type="button"
                   className="btn-editar"
                   onClick={escaneandoPOS ? detenerEscanner : iniciarEscannerPOS}
                 >
@@ -1279,7 +1334,7 @@ function App() {
                 ))}
               </ul>
 
-              <button onClick={procesarVenta} className="btn-cobrar">
+              <button type="button" onClick={procesarVenta} className="btn-cobrar">
                 <CreditCard size={20} />
                 <span>COBRAR</span>
               </button>
@@ -1381,30 +1436,35 @@ function App() {
 
             <div className="filtros-container">
               <button
+                type="button"
                 className={filtroTiempo === 'hoy' ? 'btn-filtro activo' : 'btn-filtro'}
                 onClick={() => setFiltroTiempo('hoy')}
               >
                 Día
               </button>
               <button
+                type="button"
                 className={filtroTiempo === 'semana' ? 'btn-filtro activo' : 'btn-filtro'}
                 onClick={() => setFiltroTiempo('semana')}
               >
                 Semana
               </button>
               <button
+                type="button"
                 className={filtroTiempo === 'mes' ? 'btn-filtro activo' : 'btn-filtro'}
                 onClick={() => setFiltroTiempo('mes')}
               >
                 Mes
               </button>
               <button
+                type="button"
                 className={filtroTiempo === 'año' ? 'btn-filtro activo' : 'btn-filtro'}
                 onClick={() => setFiltroTiempo('año')}
               >
                 Año
               </button>
               <button
+                type="button"
                 className={filtroTiempo === 'completo' ? 'btn-filtro activo' : 'btn-filtro'}
                 onClick={() => setFiltroTiempo('completo')}
               >
@@ -1442,11 +1502,12 @@ function App() {
                         <td>
                           <div className="action-group">
                             {t.categoria === 'Ventas de Mercancía' && (
-                              <button className="btn-editar" onClick={() => verDetallesFactura(t)}>
+                              <button type="button" className="btn-editar" onClick={() => verDetallesFactura(t)}>
                                 <Receipt size={14} /> Ver Factura
                               </button>
                             )}
                             <button
+                              type="button"
                               className="btn-quitar"
                               onClick={() => enviarA_Papelera('transaccion', t.id)}
                             >
@@ -1498,6 +1559,7 @@ function App() {
                     Bs.)
                   </h4>
                   <button
+                    type="button"
                     className="btn-primary"
                     style={{ marginTop: '16px' }}
                     onClick={() => setFacturaSeleccionada(null)}
@@ -1534,10 +1596,10 @@ function App() {
                       <td>{p.codigo}</td>
                       <td>
                         <div className="action-group">
-                          <button className="btn-editar" onClick={() => restaurarItem('producto', p.id)}>
+                          <button type="button" className="btn-editar" onClick={() => restaurarItem('producto', p.id)}>
                             <RotateCcw size={14} /> Restaurar
                           </button>
-                          <button className="btn-quitar" onClick={() => borrarPermanente('producto', p.id)}>
+                          <button type="button" className="btn-quitar" onClick={() => borrarPermanente('producto', p.id)}>
                             <Trash2 size={14} /> Borrar
                           </button>
                         </div>
@@ -1569,10 +1631,10 @@ function App() {
                       <td>${t.monto_usd}</td>
                       <td>
                         <div className="action-group">
-                          <button className="btn-editar" onClick={() => restaurarItem('transaccion', t.id)}>
+                          <button type="button" className="btn-editar" onClick={() => restaurarItem('transaccion', t.id)}>
                             <RotateCcw size={14} /> Restaurar
                           </button>
-                          <button className="btn-quitar" onClick={() => borrarPermanente('transaccion', t.id)}>
+                          <button type="button" className="btn-quitar" onClick={() => borrarPermanente('transaccion', t.id)}>
                             <Trash2 size={14} /> Borrar
                           </button>
                         </div>
