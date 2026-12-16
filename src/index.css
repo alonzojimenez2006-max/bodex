@@ -1001,3 +1001,231 @@ body {
   .topbar-menu-btn {
     touch-action: manipulation;
   }
+
+/* ========================================================= */
+/* MÓDULO CRÉDITOS / FIADOS Y ABONOS                         */
+/* ========================================================= */
+.nav-badge {
+  margin-left: auto;
+  background-color: #f59e0b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.nav-btn.activo .nav-badge {
+  background-color: #ffffff;
+  color: #6a1b9a;
+}
+
+.card-naranja {
+  background: linear-gradient(135deg, #d97706, #b45309);
+}
+
+.fiado-pos-box {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.fiado-pos-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #b45309;
+  font-weight: 800;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+.fiado-resumen-txt {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #92400e;
+}
+
+.btn-fiado-submit {
+  background: #d97706;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.25);
+}
+
+.btn-fiado-submit:hover {
+  background: #b45309;
+}
+
+.fiado-manual-form {
+  background: #faf8fc;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid #e9d8fd;
+  margin-top: 10px;
+}
+
+.creditos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  margin-top: 10px;
+}
+
+.credito-card {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.credito-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.credito-cliente {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 800;
+  color: #111827;
+}
+
+.credito-tel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #6a1b9a;
+  font-weight: 600;
+  margin-top: 3px;
+}
+
+.credito-fecha {
+  display: block;
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 2px;
+}
+
+.status-pendiente {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.credito-montos {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: #f9fafb;
+  padding: 10px;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.credito-montos small {
+  display: block;
+  font-size: 11px;
+  color: #6b7280;
+  margin-bottom: 2px;
+}
+
+.credito-montos b {
+  font-size: 15px;
+}
+
+.progress-bar-bg {
+  width: 100%;
+  height: 8px;
+  background: #f3f4f6;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #6a1b9a, #008060);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
+.credito-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.modal-credito {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.credito-modal-summary {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  margin-bottom: 14px;
+}
+
+.credito-modal-summary > div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.saldo-highlight {
+  border-top: 1px dashed #d1d5db;
+  padding-top: 6px;
+  color: #dc2626;
+  font-size: 15px;
+}
+
+.productos-fiados-box {
+  background: #faf8fc;
+  border: 1px solid #e9d8fd;
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 14px;
+}
+
+.productos-fiados-box ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.productos-fiados-box li {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 3px 0;
+}
+
+.abono-form-box {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.btn-liquidar-todo {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
