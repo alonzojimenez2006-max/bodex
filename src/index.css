@@ -984,3 +984,20 @@ body {
     justify-content: center;
   }
 }
+
+.sidebar {
+    position: fixed;
+    top: 0;
+    left: -100%;
+    width: 265px;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 1001;
+    transition: left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 6px 0 24px rgba(0, 0, 0, 0.35);
+  }
+
+  .nav-btn,
+  .topbar-menu-btn {
+    touch-action: manipulation;
+  }
