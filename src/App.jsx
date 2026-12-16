@@ -28,11 +28,27 @@ import {
   Flame,
   Calendar,
   AlertTriangle,
-  Store
+  Store,
+  HandCoins,
+  User,
+  Phone,
+  CheckCircle2,
+  Clock,
+  History
 } from 'lucide-react';
 import logoBlanco from './assets/logo-blanco.png';
 import logoMorado from './assets/logo-morado.png';
 import './index.css';
+
+const METODOS_PAGO = [
+  'Efectivo en Dólares',
+  'Efectivo en Bolívares',
+  'Pago Móvil',
+  'Punto de Venta',
+  'Zelle',
+  'Binance',
+  'Biopago'
+];
 
 function App() {
   const [usuario, setUsuario] = useState('');
@@ -65,8 +81,35 @@ function App() {
   const [carrito, setCarrito] = useState([]);
   const [totalPOS, setTotalPOS] = useState(0);
   const [formaPagoPOS, setFormaPagoPOS] = useState('Efectivo en Dólares');
+  const [datosFiadoPOS, setDatosFiadoPOS] = useState({
+    cliente_nombre: '',
+    cliente_telefono: '',
+    abono_inicial: '',
+    forma_pago_inicial: 'Efectivo en Dólares'
+  });
   const [escaneandoPOS, setEscaneandoPOS] = useState(false);
   const scannerRef = useRef(null);
+
+  // Créditos / Fiados
+  const [creditos, setCreditos] = useState([]);
+  const [filtroCreditos, setFiltroCreditos] = useState('pendiente');
+  const [busquedaCredito, setBusquedaCredito] = useState('');
+  const [mostrarFormCreditoManual, setMostrarFormCreditoManual] = useState(false);
+  const [formCreditoManual, setFormCreditoManual] = useState({
+    cliente_nombre: '',
+    cliente_telefono: '',
+    monto_total: '',
+    abono_inicial: '',
+    forma_pago_inicial: 'Efectivo en Dólares',
+    descripcion: ''
+  });
+  const [creditoSeleccionado, setCreditoSeleccionado] = useState(null);
+  const [abonosCredito, setAbonosCredito] = useState([]);
+  const [formAbono, setFormAbono] = useState({
+    monto_usd: '',
+    forma_pago: 'Efectivo en Dólares',
+    nota: ''
+  });
 
   // Transacción Simple
   const [formSimple, setFormSimple] = useState({
@@ -111,7 +154,6 @@ function App() {
     setEscaneandoInv(false);
   };
 
-  // Cambiar de vista de forma segura sin que un error de cámara bloquee la navegación
   const cambiarVista = (vista) => {
     limpiarEscaneres();
     setVistaActual(vista);
@@ -125,6 +167,7 @@ function App() {
       } else {
         cargarTasaActual();
         cargarTransacciones();
+        cargarCreditos();
         if (vistaActual === 'inventario' || vistaActual === 'pos') cargarProductos();
         if (vistaActual === 'papelera') cargarPapelera();
       }
@@ -178,11 +221,13 @@ function App() {
     setVistaActual('dashboard');
     setMenuAbierto(false);
 
-    // Limpieza total de memoria para evitar cruce visual entre clientes
     setTransacciones([]);
     setProductos([]);
     setCarrito([]);
     setTotalPOS(0);
+    setCreditos([]);
+    setCreditoSeleccionado(null);
+    setAbonosCredito([]);
     setPapeleraProds([]);
     setPapeleraTrans([]);
     setListaBodegas([]);
@@ -269,6 +314,11 @@ function App() {
   const cargarTransacciones = async () => {
     const res = await fetchAPI('transacciones');
     if (res.ok) setTransacciones(await res.json());
+  };
+
+  const cargarCreditos = async () => {
+    const res = await fetchAPI('creditos');
+    if (res.ok) setCreditos(await res.json());
   };
 
   const cargarPapelera = async () => {
@@ -490,11 +540,55 @@ function App() {
 
   const procesarVenta = async () => {
     if (carrito.length === 0) return alert('Carrito vacío');
+
     const detalle = carrito.map((i) => ({
       producto_id: i.id,
+      nombre: i.nombre,
       cantidad: i.cantidad,
       precio_unitario: i.precio_venta
     }));
+
+    // Si es Fiado / Crédito Personal
+    if (formaPagoPOS === 'Fiado / Crédito') {
+      if (!datosFiadoPOS.cliente_nombre.trim()) {
+        return alert('Ingresa el nombre del cliente para registrar el fiado.');
+      }
+      const abonoIni = parseFloat(datosFiadoPOS.abono_inicial || 0);
+      if (abonoIni < 0 || abonoIni > totalPOS) {
+        return alert('El abono inicial no puede ser mayor al total de la venta.');
+      }
+
+      const res = await fetchAPI('creditos', 'POST', {
+        cliente_nombre: datosFiadoPOS.cliente_nombre.trim(),
+        cliente_telefono: datosFiadoPOS.cliente_telefono.trim(),
+        monto_total: totalPOS,
+        abono_inicial: abonoIni,
+        forma_pago_inicial: datosFiadoPOS.forma_pago_inicial,
+        tasa_aplicada: tasaGuardada,
+        descripcion: 'Venta POS a crédito',
+        carrito: detalle
+      });
+
+      if (res.ok) {
+        alert(`Fiado registrado a nombre de ${datosFiadoPOS.cliente_nombre}`);
+        setCarrito([]);
+        setTotalPOS(0);
+        setDatosFiadoPOS({
+          cliente_nombre: '',
+          cliente_telefono: '',
+          abono_inicial: '',
+          forma_pago_inicial: 'Efectivo en Dólares'
+        });
+        cargarCreditos();
+        cargarTransacciones();
+        cargarProductos();
+      } else {
+        alert('Error al registrar el fiado. Verifica que el backend tenga la ruta /api/creditos.');
+      }
+      return;
+    }
+
+    // Venta normal de contado
     const res = await fetchAPI('transacciones', 'POST', {
       tipo: 'Ingreso',
       categoria: 'Ventas de Mercancía',
@@ -513,6 +607,97 @@ function App() {
     }
   };
 
+  // --- FUNCIONES DE CRÉDITOS / FIADOS ---
+  const crearCreditoManual = async (e) => {
+    e.preventDefault();
+    const total = parseFloat(formCreditoManual.monto_total);
+    const abonoIni = parseFloat(formCreditoManual.abono_inicial || 0);
+    if (abonoIni > total) return alert('El abono inicial no puede superar el monto total.');
+
+    const res = await fetchAPI('creditos', 'POST', {
+      cliente_nombre: formCreditoManual.cliente_nombre.trim(),
+      cliente_telefono: formCreditoManual.cliente_telefono.trim(),
+      monto_total: total,
+      abono_inicial: abonoIni,
+      forma_pago_inicial: formCreditoManual.forma_pago_inicial,
+      tasa_aplicada: tasaGuardada,
+      descripcion: formCreditoManual.descripcion || 'Crédito personal manual',
+      carrito: []
+    });
+
+    if (res.ok) {
+      alert('Crédito registrado correctamente');
+      setFormCreditoManual({
+        cliente_nombre: '',
+        cliente_telefono: '',
+        monto_total: '',
+        abono_inicial: '',
+        forma_pago_inicial: 'Efectivo en Dólares',
+        descripcion: ''
+      });
+      setMostrarFormCreditoManual(false);
+      cargarCreditos();
+      cargarTransacciones();
+    }
+  };
+
+  const abrirDetalleCredito = async (cred) => {
+    setCreditoSeleccionado(cred);
+    setFormAbono({
+      monto_usd: '',
+      forma_pago: 'Efectivo en Dólares',
+      nota: ''
+    });
+    const res = await fetchAPI(`creditos/${cred.id}/abonos`);
+    if (res.ok) setAbonosCredito(await res.json());
+    else setAbonosCredito([]);
+  };
+
+  const registrarAbono = async (e) => {
+    e.preventDefault();
+    if (!creditoSeleccionado) return;
+    const monto = parseFloat(formAbono.monto_usd);
+    if (isNaN(monto) || monto <= 0) return alert('Ingresa un monto válido.');
+    if (monto > parseFloat(creditoSeleccionado.saldo_pendiente)) {
+      return alert(`El abono no puede superar el saldo pendiente ($${creditoSeleccionado.saldo_pendiente}).`);
+    }
+
+    const res = await fetchAPI(`creditos/${creditoSeleccionado.id}/abonos`, 'POST', {
+      monto_usd: monto,
+      tasa_aplicada: tasaGuardada,
+      forma_pago: formAbono.forma_pago,
+      nota: formAbono.nota
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      alert(data.nuevoEstado === 'pagado' ? 'Crédito liquidado por completo' : 'Abono registrado con éxito');
+      await cargarCreditos();
+      await cargarTransacciones();
+      if (data.nuevoEstado === 'pagado') {
+        setCreditoSeleccionado(null);
+      } else {
+        const actualizado = {
+          ...creditoSeleccionado,
+          monto_abonado: +(parseFloat(creditoSeleccionado.monto_abonado) + monto).toFixed(2),
+          saldo_pendiente: data.nuevoSaldo,
+          estado: data.nuevoEstado
+        };
+        setCreditoSeleccionado(actualizado);
+        setFormAbono({ monto_usd: '', forma_pago: 'Efectivo en Dólares', nota: '' });
+        const resAb = await fetchAPI(`creditos/${creditoSeleccionado.id}/abonos`);
+        if (resAb.ok) setAbonosCredito(await resAb.json());
+      }
+    }
+  };
+
+  const eliminarCredito = async (id) => {
+    if (!window.confirm('¿Eliminar este registro de crédito?')) return;
+    const res = await fetchAPI(`creditos/${id}`, 'DELETE');
+    if (res.ok) cargarCreditos();
+  };
+
+  // Cálculos financieros
   const totalIngresos = transacciones
     .filter((t) => t.tipo === 'Ingreso')
     .reduce((acc, t) => acc + parseFloat(t.monto_usd), 0);
@@ -520,6 +705,10 @@ function App() {
     .filter((t) => t.tipo === 'Egreso')
     .reduce((acc, t) => acc + parseFloat(t.monto_usd), 0);
   const balanceNeto = totalIngresos - totalEgresos;
+
+  const creditosPendientes = creditos.filter((c) => c.estado === 'pendiente');
+  const totalPorCobrar = creditosPendientes.reduce((acc, c) => acc + parseFloat(c.saldo_pendiente || 0), 0);
+  const totalRecuperado = creditos.reduce((acc, c) => acc + parseFloat(c.monto_abonado || 0), 0);
 
   const agruparPor = (array, clave) =>
     array.reduce((acc, item) => {
@@ -548,11 +737,20 @@ function App() {
     return true;
   });
 
+  const creditosFiltrados = creditos.filter((c) => {
+    const coincideEstado = filtroCreditos === 'todos' ? true : c.estado === filtroCreditos;
+    const coincideTexto =
+      c.cliente_nombre.toLowerCase().includes(busquedaCredito.toLowerCase()) ||
+      (c.cliente_telefono || '').toLowerCase().includes(busquedaCredito.toLowerCase());
+    return coincideEstado && coincideTexto;
+  });
+
   const titulosVista = {
     dashboard: 'Dashboard',
     tasa: 'Tasa Dólar',
     inventario: 'Inventario',
     pos: 'Punto de Venta',
+    creditos: 'Créditos / Fiados',
     simple: 'Transacción Simple',
     movimientos: 'Movimientos',
     papelera: 'Papelera'
@@ -808,6 +1006,17 @@ function App() {
           </button>
           <button
             type="button"
+            className={vistaActual === 'creditos' ? 'nav-btn activo' : 'nav-btn'}
+            onClick={() => cambiarVista('creditos')}
+          >
+            <HandCoins size={18} />
+            <span>Créditos / Fiados</span>
+            {creditosPendientes.length > 0 && (
+              <span className="nav-badge">{creditosPendientes.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
             className={vistaActual === 'simple' ? 'nav-btn activo' : 'nav-btn'}
             onClick={() => cambiarVista('simple')}
           >
@@ -853,6 +1062,7 @@ function App() {
           <span className="topbar-rate">Bs. {tasaGuardada}</span>
         </div>
 
+        {/* --- DASHBOARD --- */}
         {vistaActual === 'dashboard' && (
           <div className="modulo">
             <div className="module-title">
@@ -881,6 +1091,17 @@ function App() {
                   <Wallet size={20} />
                 </div>
                 <p>${balanceNeto.toFixed(2)}</p>
+              </div>
+              <div
+                className="dash-card card-naranja"
+                style={{ cursor: 'pointer' }}
+                onClick={() => cambiarVista('creditos')}
+              >
+                <div className="dash-card-head">
+                  <h3>Por Cobrar (Fiados)</h3>
+                  <HandCoins size={20} />
+                </div>
+                <p>${totalPorCobrar.toFixed(2)}</p>
               </div>
             </div>
 
@@ -948,6 +1169,7 @@ function App() {
           </div>
         )}
 
+        {/* --- TASA --- */}
         {vistaActual === 'tasa' && (
           <div className="modulo">
             <div className="module-title">
@@ -975,6 +1197,7 @@ function App() {
           </div>
         )}
 
+        {/* --- INVENTARIO --- */}
         {vistaActual === 'inventario' && (
           <div className="modulo">
             <div className="module-title">
@@ -1210,6 +1433,7 @@ function App() {
           </div>
         )}
 
+        {/* --- PUNTO DE VENTA (POS) --- */}
         {vistaActual === 'pos' && (
           <div className="modulo pos-grid">
             <div className="pos-productos">
@@ -1273,19 +1497,75 @@ function App() {
               <h2>Total: ${totalPOS.toFixed(2)}</h2>
               <p className="subtotal-bs">Bs. {(totalPOS * tasaGuardada).toFixed(2)}</p>
 
-              <div style={{ marginBottom: '15px' }}>
+              <div style={{ marginBottom: '12px' }}>
                 <label className="field-label">Método de Pago</label>
                 <select
                   className="input-field"
                   value={formaPagoPOS}
                   onChange={(e) => setFormaPagoPOS(e.target.value)}
                 >
-                  <option value="Efectivo en Dólares">Efectivo en Dólares</option>
-                  <option value="Efectivo en Bolívares">Efectivo en Bolívares</option>
-                  <option value="Pago Móvil">Pago Móvil</option>
-                  <option value="Punto de Venta">Punto de Venta</option>
+                  {METODOS_PAGO.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                  <option value="Fiado / Crédito">Fiado / Crédito</option>
                 </select>
               </div>
+
+              {/* DATOS DEL CLIENTE CUANDO SE ELIGE FIADO / CRÉDITO */}
+              {formaPagoPOS === 'Fiado / Crédito' && (
+                <div className="fiado-pos-box">
+                  <div className="fiado-pos-header">
+                    <HandCoins size={16} />
+                    <span>Datos del Crédito / Fiado</span>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Nombre del cliente *"
+                    className="input-field"
+                    value={datosFiadoPOS.cliente_nombre}
+                    onChange={(e) => setDatosFiadoPOS({ ...datosFiadoPOS, cliente_nombre: e.target.value })}
+                    required
+                  />
+                  <input
+                    type="text"
+                    placeholder="Teléfono / WhatsApp (opcional)"
+                    className="input-field"
+                    value={datosFiadoPOS.cliente_telefono}
+                    onChange={(e) => setDatosFiadoPOS({ ...datosFiadoPOS, cliente_telefono: e.target.value })}
+                  />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '8px' }}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Abono inicial ($)"
+                      className="input-field"
+                      style={{ marginBottom: 0 }}
+                      value={datosFiadoPOS.abono_inicial}
+                      onChange={(e) => setDatosFiadoPOS({ ...datosFiadoPOS, abono_inicial: e.target.value })}
+                    />
+                    <select
+                      className="input-field"
+                      style={{ marginBottom: 0 }}
+                      value={datosFiadoPOS.forma_pago_inicial}
+                      onChange={(e) => setDatosFiadoPOS({ ...datosFiadoPOS, forma_pago_inicial: e.target.value })}
+                    >
+                      {METODOS_PAGO.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <small className="fiado-resumen-txt">
+                    Quedará pendiente:{' '}
+                    <b>
+                      ${Math.max(0, totalPOS - parseFloat(datosFiadoPOS.abono_inicial || 0)).toFixed(2)}
+                    </b>
+                  </small>
+                </div>
+              )}
 
               <ul className="lista-carrito-cards">
                 {carrito.map((c) => (
@@ -1334,14 +1614,398 @@ function App() {
                 ))}
               </ul>
 
-              <button type="button" onClick={procesarVenta} className="btn-cobrar">
-                <CreditCard size={20} />
-                <span>COBRAR</span>
+              <button
+                type="button"
+                onClick={procesarVenta}
+                className={formaPagoPOS === 'Fiado / Crédito' ? 'btn-cobrar btn-fiado-submit' : 'btn-cobrar'}
+              >
+                {formaPagoPOS === 'Fiado / Crédito' ? (
+                  <>
+                    <HandCoins size={20} />
+                    <span>REGISTRAR FIADO</span>
+                  </>
+                ) : (
+                  <>
+                    <CreditCard size={20} />
+                    <span>COBRAR</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
         )}
 
+        {/* --- MÓDULO CRÉDITOS / FIADOS --- */}
+        {vistaActual === 'creditos' && (
+          <div className="modulo">
+            <div className="pos-header-bar">
+              <div className="module-title" style={{ marginBottom: 0 }}>
+                <HandCoins size={24} className="title-icon" />
+                <h2>Créditos y Fiados Personales</h2>
+              </div>
+              <button
+                type="button"
+                className="btn-editar"
+                onClick={() => setMostrarFormCreditoManual(!mostrarFormCreditoManual)}
+              >
+                {mostrarFormCreditoManual ? (
+                  <>
+                    <X size={16} /> Cerrar
+                  </>
+                ) : (
+                  <>
+                    <Plus size={16} /> Nuevo Crédito
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Tarjetas Resumen de Créditos */}
+            <div className="dashboard-cards" style={{ marginTop: '16px', marginBottom: '20px' }}>
+              <div className="dash-card card-naranja">
+                <div className="dash-card-head">
+                  <h3>Saldo Por Cobrar</h3>
+                  <Clock size={20} />
+                </div>
+                <p>${totalPorCobrar.toFixed(2)}</p>
+                <small style={{ opacity: 0.9 }}>Bs. {(totalPorCobrar * tasaGuardada).toFixed(2)}</small>
+              </div>
+              <div className="dash-card card-verde">
+                <div className="dash-card-head">
+                  <h3>Total Abonado / Recuperado</h3>
+                  <CheckCircle2 size={20} />
+                </div>
+                <p>${totalRecuperado.toFixed(2)}</p>
+              </div>
+              <div className="dash-card card-morado">
+                <div className="dash-card-head">
+                  <h3>Cuentas Activas</h3>
+                  <User size={20} />
+                </div>
+                <p>{creditosPendientes.length}</p>
+              </div>
+            </div>
+
+            {/* Formulario Nuevo Crédito Manual */}
+            {mostrarFormCreditoManual && (
+              <form onSubmit={crearCreditoManual} className="grid-form fiado-manual-form">
+                <input
+                  type="text"
+                  placeholder="Nombre del Cliente *"
+                  className="input-field"
+                  value={formCreditoManual.cliente_nombre}
+                  onChange={(e) => setFormCreditoManual({ ...formCreditoManual, cliente_nombre: e.target.value })}
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="Teléfono (opcional)"
+                  className="input-field"
+                  value={formCreditoManual.cliente_telefono}
+                  onChange={(e) => setFormCreditoManual({ ...formCreditoManual, cliente_telefono: e.target.value })}
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Monto Total Fiado ($) *"
+                  className="input-field"
+                  value={formCreditoManual.monto_total}
+                  onChange={(e) => setFormCreditoManual({ ...formCreditoManual, monto_total: e.target.value })}
+                  required
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Abono Inicial ($)"
+                  className="input-field"
+                  value={formCreditoManual.abono_inicial}
+                  onChange={(e) => setFormCreditoManual({ ...formCreditoManual, abono_inicial: e.target.value })}
+                />
+                <select
+                  className="input-field"
+                  value={formCreditoManual.forma_pago_inicial}
+                  onChange={(e) => setFormCreditoManual({ ...formCreditoManual, forma_pago_inicial: e.target.value })}
+                >
+                  {METODOS_PAGO.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Concepto o detalle..."
+                  className="input-field"
+                  value={formCreditoManual.descripcion}
+                  onChange={(e) => setFormCreditoManual({ ...formCreditoManual, descripcion: e.target.value })}
+                />
+                <button type="submit" className="btn-primary" style={{ gridColumn: '1 / -1' }}>
+                  Guardar Crédito Personal
+                </button>
+              </form>
+            )}
+
+            {/* Filtros y Buscador */}
+            <div className="filtros-container">
+              <button
+                type="button"
+                className={filtroCreditos === 'pendiente' ? 'btn-filtro activo' : 'btn-filtro'}
+                onClick={() => setFiltroCreditos('pendiente')}
+              >
+                Pendientes ({creditosPendientes.length})
+              </button>
+              <button
+                type="button"
+                className={filtroCreditos === 'pagado' ? 'btn-filtro activo' : 'btn-filtro'}
+                onClick={() => setFiltroCreditos('pagado')}
+              >
+                Pagados
+              </button>
+              <button
+                type="button"
+                className={filtroCreditos === 'todos' ? 'btn-filtro activo' : 'btn-filtro'}
+                onClick={() => setFiltroCreditos('todos')}
+              >
+                Todos
+              </button>
+            </div>
+
+            <div className="search-input-wrap">
+              <Search size={18} className="search-icon" />
+              <input
+                type="text"
+                placeholder="Buscar cliente por nombre o teléfono..."
+                className="input-field search-field"
+                value={busquedaCredito}
+                onChange={(e) => setBusquedaCredito(e.target.value)}
+              />
+            </div>
+
+            {/* Tarjetas de Deudores */}
+            <div className="creditos-grid">
+              {creditosFiltrados.length === 0 ? (
+                <p className="module-subtitle">No hay registros en esta categoría.</p>
+              ) : (
+                creditosFiltrados.map((c) => {
+                  const total = parseFloat(c.monto_total || 0);
+                  const abonado = parseFloat(c.monto_abonado || 0);
+                  const saldo = parseFloat(c.saldo_pendiente || 0);
+                  const pct = total > 0 ? Math.min(100, Math.round((abonado / total) * 100)) : 0;
+
+                  return (
+                    <div key={c.id} className="credito-card">
+                      <div className="credito-card-top">
+                        <div>
+                          <h4 className="credito-cliente">
+                            <User size={16} />
+                            <span>{c.cliente_nombre}</span>
+                          </h4>
+                          {c.cliente_telefono && (
+                            <span className="credito-tel">
+                              <Phone size={12} /> {c.cliente_telefono}
+                            </span>
+                          )}
+                          <span className="credito-fecha">
+                            {new Date(c.fecha_creacion).toLocaleDateString()} · {c.descripcion}
+                          </span>
+                        </div>
+                        <span
+                          className={`status-pill ${
+                            c.estado === 'pagado' ? 'status-activo' : 'status-pendiente'
+                          }`}
+                        >
+                          {c.estado === 'pagado' ? 'PAGADO' : 'PENDIENTE'}
+                        </span>
+                      </div>
+
+                      <div className="credito-montos">
+                        <div>
+                          <small>Total</small>
+                          <b>${total.toFixed(2)}</b>
+                        </div>
+                        <div>
+                          <small>Abonado</small>
+                          <b className="txt-verde">${abonado.toFixed(2)}</b>
+                        </div>
+                        <div>
+                          <small>Resta</small>
+                          <b className="txt-rojo">${saldo.toFixed(2)}</b>
+                        </div>
+                      </div>
+
+                      <div className="progress-bar-bg">
+                        <div className="progress-bar-fill" style={{ width: `${pct}%` }} />
+                      </div>
+
+                      <div className="credito-actions">
+                        <button
+                          type="button"
+                          className="btn-editar"
+                          style={{ flex: 1 }}
+                          onClick={() => abrirDetalleCredito(c)}
+                        >
+                          <DollarSign size={15} />
+                          <span>{c.estado === 'pagado' ? 'Ver Historial' : 'Abonar / Detalle'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-quitar"
+                          onClick={() => eliminarCredito(c.id)}
+                          aria-label="Eliminar crédito"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* MODAL DE ABONOS E HISTORIAL DEL CRÉDITO */}
+            {creditoSeleccionado && (
+              <div className="modal-overlay" onClick={() => setCreditoSeleccionado(null)}>
+                <div className="modal-card modal-credito" onClick={(e) => e.stopPropagation()}>
+                  <div className="pos-header-bar" style={{ marginBottom: '10px' }}>
+                    <div className="module-title" style={{ marginBottom: 0, borderBottom: 'none', paddingBottom: 0 }}>
+                      <HandCoins size={22} className="title-icon" />
+                      <h3 style={{ margin: 0 }}>{creditoSeleccionado.cliente_nombre}</h3>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-quitar"
+                      style={{ padding: '6px' }}
+                      onClick={() => setCreditoSeleccionado(null)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div className="credito-modal-summary">
+                    <div>
+                      <span>Total Crédito:</span>
+                      <b>${parseFloat(creditoSeleccionado.monto_total).toFixed(2)}</b>
+                    </div>
+                    <div>
+                      <span>Total Abonado:</span>
+                      <b className="txt-verde">${parseFloat(creditoSeleccionado.monto_abonado).toFixed(2)}</b>
+                    </div>
+                    <div className="saldo-highlight">
+                      <span>Saldo Pendiente:</span>
+                      <b>
+                        ${parseFloat(creditoSeleccionado.saldo_pendiente).toFixed(2)} (
+                        {(parseFloat(creditoSeleccionado.saldo_pendiente) * tasaGuardada).toFixed(2)} Bs.)
+                      </b>
+                    </div>
+                  </div>
+
+                  {/* Productos fiados (si vino de POS) */}
+                  {Array.isArray(creditoSeleccionado.productos_json) &&
+                    creditoSeleccionado.productos_json.length > 0 && (
+                      <div className="productos-fiados-box">
+                        <small className="field-label">Productos incluidos:</small>
+                        <ul>
+                          {creditoSeleccionado.productos_json.map((item, idx) => (
+                            <li key={idx}>
+                              <span>
+                                {item.nombre || `Producto #${item.producto_id}`} (x{item.cantidad})
+                              </span>
+                              <b>${(item.cantidad * parseFloat(item.precio_unitario)).toFixed(2)}</b>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                  {/* Formulario para abonar */}
+                  {creditoSeleccionado.estado === 'pendiente' && (
+                    <form onSubmit={registrarAbono} className="abono-form-box">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <label className="field-label" style={{ marginBottom: 0 }}>
+                          Registrar Nuevo Abono ($)
+                        </label>
+                        <button
+                          type="button"
+                          className="btn-liquidar-todo"
+                          onClick={() =>
+                            setFormAbono({
+                              ...formAbono,
+                              monto_usd: parseFloat(creditoSeleccionado.saldo_pendiente).toFixed(2)
+                            })
+                          }
+                        >
+                          Liquidar todo (${parseFloat(creditoSeleccionado.saldo_pendiente).toFixed(2)})
+                        </button>
+                      </div>
+
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Monto a abonar en USD ($)"
+                        className="input-field"
+                        value={formAbono.monto_usd}
+                        onChange={(e) => setFormAbono({ ...formAbono, monto_usd: e.target.value })}
+                        required
+                      />
+
+                      <select
+                        className="input-field"
+                        value={formAbono.forma_pago}
+                        onChange={(e) => setFormAbono({ ...formAbono, forma_pago: e.target.value })}
+                      >
+                        {METODOS_PAGO.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+
+                      <input
+                        type="text"
+                        placeholder="Referencia / Nota (opcional)"
+                        className="input-field"
+                        value={formAbono.nota}
+                        onChange={(e) => setFormAbono({ ...formAbono, nota: e.target.value })}
+                      />
+
+                      <button type="submit" className="btn-cobrar">
+                        <CheckCircle2 size={18} />
+                        <span>CONFIRMAR ABONO</span>
+                      </button>
+                    </form>
+                  )}
+
+                  {/* Historial de Abonos */}
+                  <div style={{ marginTop: '18px' }}>
+                    <h4 className="box-title" style={{ color: '#6a1b9a', fontSize: '14px' }}>
+                      <History size={16} />
+                      <span>Historial de Abonos</span>
+                    </h4>
+                    {abonosCredito.length === 0 ? (
+                      <p style={{ fontSize: '13px', color: '#6b7280' }}>Aún no hay abonos registrados.</p>
+                    ) : (
+                      <ul className="dash-list" style={{ maxHeight: '160px', overflowY: 'auto' }}>
+                        {abonosCredito.map((ab) => (
+                          <li key={ab.id} style={{ flexDirection: 'column', gap: '2px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <b>+${parseFloat(ab.monto_usd).toFixed(2)}</b>
+                              <span className="code-badge">{ab.forma_pago}</span>
+                            </div>
+                            <small style={{ color: '#6b7280' }}>
+                              {new Date(ab.fecha_hora).toLocaleString()} {ab.nota ? `· ${ab.nota}` : ''}
+                            </small>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* --- TRANSACCIÓN SIMPLE --- */}
         {vistaActual === 'simple' && (
           <div className="modulo">
             <div className="module-title">
@@ -1405,10 +2069,11 @@ function App() {
                 value={formSimple.forma_pago}
                 onChange={(e) => setFormSimple({ ...formSimple, forma_pago: e.target.value })}
               >
-                <option value="Efectivo en Dólares">Efectivo en Dólares</option>
-                <option value="Efectivo en Bolívares">Efectivo en Bolívares</option>
-                <option value="Pago Móvil">Pago Móvil</option>
-                <option value="Punto de Venta">Punto de Venta</option>
+                {METODOS_PAGO.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
               </select>
 
               <input
@@ -1427,6 +2092,7 @@ function App() {
           </div>
         )}
 
+        {/* --- MOVIMIENTOS --- */}
         {vistaActual === 'movimientos' && (
           <div className="modulo">
             <div className="module-title">
@@ -1572,6 +2238,7 @@ function App() {
           </div>
         )}
 
+        {/* --- PAPELERA --- */}
         {vistaActual === 'papelera' && (
           <div className="modulo">
             <div className="module-title">
