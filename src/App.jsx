@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { BarcodeDetector } from 'barcode-detector/ponyfill';
 import {
   LayoutDashboard,
   DollarSign,
@@ -34,7 +34,9 @@ import {
   Phone,
   CheckCircle2,
   Clock,
-  History
+  History,
+  Zap,
+  ZoomIn
 } from 'lucide-react';
 import logoBlanco from './assets/logo-blanco.png';
 import logoMorado from './assets/logo-morado.png';
@@ -49,6 +51,373 @@ const METODOS_PAGO = [
   'Binance',
   'Biopago'
 ];
+
+const FORMATOS_ESCANER = [
+  'ean_13',
+  'ean_8',
+  'upc_a',
+  'upc_e',
+  'code_128',
+  'code_39',
+  'qr_code'
+];
+
+// AudioContext compartido para que Safari en iPhone permita el pitido al escanear
+let audioCtxGlobal = null;
+
+const desbloquearAudio = () => {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtxGlobal) audioCtxGlobal = new AudioCtx();
+    if (audioCtxGlobal.state === 'suspended') {
+      audioCtxGlobal.resume().catch(() => {});
+    }
+  } catch (e) {}
+};
+
+const emitirBeep = (exito = true) => {
+  try {
+    if (!audioCtxGlobal || audioCtxGlobal.state !== 'running') return;
+    const osc = audioCtxGlobal.createOscillator();
+    const gain = audioCtxGlobal.createGain();
+    osc.type = exito ? 'sine' : 'triangle';
+    osc.frequency.value = exito ? 920 : 280;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(audioCtxGlobal.destination);
+    const ahora = audioCtxGlobal.currentTime;
+    osc.start(ahora);
+    osc.stop(ahora + (exito ? 0.09 : 0.16));
+  } catch (e) {}
+};
+
+function BarcodeScanner({
+  titulo = 'Escanear código',
+  permitirContinuo = false,
+  inicialContinuo = false,
+  feedback = null,
+  onScan,
+  onClose
+}) {
+  const videoRef = useRef(null);
+  const canvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const trackRef = useRef(null);
+  const onScanRef = useRef(onScan);
+  const onCloseRef = useRef(onClose);
+  const continuoRef = useRef(inicialContinuo);
+
+  const [estado, setEstado] = useState('iniciando'); // 'iniciando' | 'activo' | 'ok' | 'error'
+  const [mensajeError, setMensajeError] = useState('');
+  const [ultimoCodigo, setUltimoCodigo] = useState('');
+  const [modoContinuo, setModoContinuo] = useState(inicialContinuo);
+  const [zoomInfo, setZoomInfo] = useState(null);
+  const [zoomActual, setZoomActual] = useState(1);
+  const [tieneLinterna, setTieneLinterna] = useState(false);
+  const [linternaActiva, setLinternaActiva] = useState(false);
+
+  useEffect(() => {
+    onScanRef.current = onScan;
+  }, [onScan]);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    continuoRef.current = modoContinuo;
+  }, [modoContinuo]);
+
+  useEffect(() => {
+    let activo = true;
+    let timerId = null;
+    let ultimoTexto = '';
+    let ultimaLecturaMs = 0;
+    let bloqueadoHastaMs = 0;
+
+    const detenerCamara = () => {
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch (e) {}
+        });
+        streamRef.current = null;
+      }
+      trackRef.current = null;
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+    };
+
+    const iniciar = async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (activo) {
+          setEstado('error');
+          setMensajeError('Tu navegador no permite acceso a cámara (requiere HTTPS).');
+        }
+        return;
+      }
+
+      try {
+        // Inicia descarga/preparación del WASM en paralelo con la apertura de la cámara
+        const detector = new BarcodeDetector({ formats: FORMATOS_ESCANER });
+        const preloadWasm = BarcodeDetector.getSupportedFormats().catch(() => {});
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+
+        await preloadWasm;
+
+        if (!activo) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        streamRef.current = stream;
+        const track = stream.getVideoTracks()[0];
+        trackRef.current = track;
+
+        // Leer capacidades opcionales (zoom / linterna) sin fallar en Safari
+        try {
+          const caps = track.getCapabilities ? track.getCapabilities() : {};
+          if (caps && caps.zoom && caps.zoom.max > caps.zoom.min) {
+            setZoomInfo({
+              min: caps.zoom.min ?? 1,
+              max: caps.zoom.max ?? 1,
+              step: caps.zoom.step ?? 0.1
+            });
+            setZoomActual(caps.zoom.min ?? 1);
+          }
+          if (caps && caps.torch) {
+            setTieneLinterna(true);
+          }
+        } catch (e) {}
+
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+
+        if (!activo) {
+          detenerCamara();
+          return;
+        }
+
+        if (!canvasRef.current) {
+          canvasRef.current = document.createElement('canvas');
+        }
+        const canvas = canvasRef.current;
+        const ctx = canvas.getContext('2d');
+
+        setEstado('activo');
+
+        const escanearFrame = async () => {
+          if (!activo) return;
+
+          const ahora = Date.now();
+          const v = videoRef.current;
+
+          if (v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0 && ahora >= bloqueadoHastaMs) {
+            try {
+              const vw = v.videoWidth;
+              const vh = v.videoHeight;
+              // Recorte central (88% ancho x 50% alto) para acelerar el motor WASM
+              const sw = Math.floor(vw * 0.88);
+              const sh = Math.floor(vh * 0.50);
+              const sx = Math.floor((vw - sw) / 2);
+              const sy = Math.floor((vh - sh) / 2);
+
+              const maxDim = Math.max(sw, sh);
+              const escala = maxDim > 960 ? 960 / maxDim : 1;
+              const dw = Math.floor(sw * escala);
+              const dh = Math.floor(sh * escala);
+
+              if (canvas.width !== dw || canvas.height !== dh) {
+                canvas.width = dw;
+                canvas.height = dh;
+              }
+
+              ctx.drawImage(v, sx, sy, sw, sh, 0, 0, dw, dh);
+              const resultados = await detector.detect(canvas);
+
+              if (!activo) return;
+
+              if (resultados && resultados.length > 0) {
+                const raw = (resultados[0].rawValue || '').trim();
+                const mismoCodigo = raw === ultimoTexto && ahora - ultimaLecturaMs < 1800;
+
+                if (raw && !mismoCodigo) {
+                  ultimoTexto = raw;
+                  ultimaLecturaMs = ahora;
+                  setUltimoCodigo(raw);
+
+                  const resultadoScan = onScanRef.current ? onScanRef.current(raw) : true;
+                  const exito = resultadoScan !== false;
+
+                  emitirBeep(exito);
+                  if (navigator.vibrate) navigator.vibrate(exito ? 60 : [40, 40, 40]);
+
+                  setEstado(exito ? 'ok' : 'error');
+
+                  if (!continuoRef.current) {
+                    activo = false;
+                    setTimeout(() => {
+                      detenerCamara();
+                      if (onCloseRef.current) onCloseRef.current();
+                    }, 300);
+                    return;
+                  }
+
+                  // Pausa breve en modo continuo para no disparar varias veces por producto
+                  bloqueadoHastaMs = ahora + 600;
+                  setTimeout(() => {
+                    if (activo) {
+                      setEstado('activo');
+                      setMensajeError('');
+                    }
+                  }, 600);
+                }
+              }
+            } catch (err) {
+              // Ignorar fotogramas vacíos o interrupciones transitorias de WebKit
+            }
+          }
+
+          if (activo) {
+            timerId = setTimeout(escanearFrame, 60);
+          }
+        };
+
+        timerId = setTimeout(escanearFrame, 120);
+      } catch (err) {
+        detenerCamara();
+        if (!activo) return;
+        setEstado('error');
+        if (err && err.name === 'NotAllowedError') {
+          setMensajeError('Permiso de cámara denegado. Habilítalo en Ajustes de Safari.');
+        } else if (err && err.name === 'NotFoundError') {
+          setMensajeError('No se encontró una cámara disponible en este dispositivo.');
+        } else {
+          setMensajeError('No se pudo iniciar la cámara o el lector WebAssembly.');
+        }
+      }
+    };
+
+    iniciar();
+
+    return () => {
+      activo = false;
+      detenerCamara();
+    };
+  }, []);
+
+  const alternarZoom = async () => {
+    const track = trackRef.current;
+    if (!track || !zoomInfo) return;
+    const opciones = [1, 1.5, 2].filter((z) => z >= zoomInfo.min && z <= zoomInfo.max);
+    if (opciones.length === 0) return;
+    const actualIdx = opciones.findIndex((z) => Math.abs(z - zoomActual) < 0.15);
+    const siguiente = opciones[(actualIdx + 1) % opciones.length];
+    try {
+      await track.applyConstraints({ advanced: [{ zoom: siguiente }] });
+      setZoomActual(siguiente);
+    } catch (e) {}
+  };
+
+  const alternarLinterna = async () => {
+    const track = trackRef.current;
+    if (!track || !tieneLinterna) return;
+    const nuevo = !linternaActiva;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: nuevo }] });
+      setLinternaActiva(nuevo);
+    } catch (e) {}
+  };
+
+  return (
+    <div className="scanner-box scanner-wasm-card">
+      <div className="scanner-topbar">
+        <span className="scanner-title">{titulo}</span>
+        <div className="scanner-controls">
+          {zoomInfo && (
+            <button type="button" className="scanner-chip-btn" onClick={alternarZoom}>
+              <ZoomIn size={14} />
+              <span>{zoomActual}x</span>
+            </button>
+          )}
+          {tieneLinterna && (
+            <button
+              type="button"
+              className={`scanner-chip-btn ${linternaActiva ? 'activo' : ''}`}
+              onClick={alternarLinterna}
+              aria-label="Linterna"
+            >
+              <Zap size={14} />
+            </button>
+          )}
+          {permitirContinuo && (
+            <button
+              type="button"
+              className={`scanner-chip-btn ${modoContinuo ? 'activo' : ''}`}
+              onClick={() => setModoContinuo((prev) => !prev)}
+            >
+              <span>{modoContinuo ? 'Continuo' : '1 código'}</span>
+            </button>
+          )}
+          <button type="button" className="scanner-close-btn" onClick={onClose} aria-label="Cerrar escáner">
+            <X size={16} />
+          </button>
+        </div>
+      </div>
+
+      <div className="scanner-viewport">
+        <video ref={videoRef} playsInline muted autoPlay className="scanner-video" />
+        <div
+          className={`scanner-guide ${
+            estado === 'ok' ? 'guide-ok' : estado === 'error' ? 'guide-error' : ''
+          }`}
+        >
+          <span className="scanner-laser" />
+        </div>
+        {estado === 'iniciando' && (
+          <div className="scanner-loading-overlay">Iniciando cámara y motor rápido...</div>
+        )}
+      </div>
+
+      <div className="scanner-status-bar">
+        {mensajeError ? (
+          <span className="scanner-msg scanner-msg-error">{mensajeError}</span>
+        ) : feedback ? (
+          <span
+            className={`scanner-msg ${
+              feedback.tipo === 'ok' ? 'scanner-msg-ok' : 'scanner-msg-error'
+            }`}
+          >
+            {feedback.texto}
+          </span>
+        ) : ultimoCodigo ? (
+          <span className="scanner-msg scanner-msg-ok">Leído: {ultimoCodigo}</span>
+        ) : (
+          <span className="scanner-msg">
+            Apunta el código dentro del recuadro (15–20 cm en iPhone)
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function App() {
   const [usuario, setUsuario] = useState('');
@@ -74,12 +443,10 @@ function App() {
   const [formRestock, setFormRestock] = useState({ producto_id: '', cantidad_sumar: '', precio_adquisicion: '', precio_venta: '' });
   const [formPrecio, setFormPrecio] = useState({ producto_id: '', precio_venta: '' });
   const [escaneandoInv, setEscaneandoInv] = useState(false);
-  const scannerInvRef = useRef(null);
 
   // POS
   const [busquedaPOS, setBusquedaPOS] = useState('');
   const [carrito, setCarrito] = useState([]);
-  const [totalPOS, setTotalPOS] = useState(0);
   const [formaPagoPOS, setFormaPagoPOS] = useState('Efectivo en Dólares');
   const [datosFiadoPOS, setDatosFiadoPOS] = useState({
     cliente_nombre: '',
@@ -88,7 +455,7 @@ function App() {
     forma_pago_inicial: 'Efectivo en Dólares'
   });
   const [escaneandoPOS, setEscaneandoPOS] = useState(false);
-  const scannerRef = useRef(null);
+  const [feedbackScan, setFeedbackScan] = useState(null);
 
   // Créditos / Fiados
   const [creditos, setCreditos] = useState([]);
@@ -128,34 +495,19 @@ function App() {
   const [facturaSeleccionada, setFacturaSeleccionada] = useState(null);
   const [detallesFactura, setDetallesFactura] = useState([]);
 
-  const limpiarEscaneres = () => {
-    try {
-      if (scannerRef.current) {
-        if (scannerRef.current.isScanning) {
-          scannerRef.current.stop().catch(() => {});
-        }
-        scannerRef.current = null;
-      }
-    } catch (e) {
-      scannerRef.current = null;
-    }
-    setEscaneandoPOS(false);
+  // Total del carrito siempre sincronizado (evita desfases al escanear seguido)
+  const totalPOS = +carrito
+    .reduce((acc, item) => acc + parseFloat(item.precio_venta || 0) * item.cantidad, 0)
+    .toFixed(2);
 
-    try {
-      if (scannerInvRef.current) {
-        if (scannerInvRef.current.isScanning) {
-          scannerInvRef.current.stop().catch(() => {});
-        }
-        scannerInvRef.current = null;
-      }
-    } catch (e) {
-      scannerInvRef.current = null;
-    }
+  const cerrarEscaneres = () => {
+    setEscaneandoPOS(false);
     setEscaneandoInv(false);
+    setFeedbackScan(null);
   };
 
   const cambiarVista = (vista) => {
-    limpiarEscaneres();
+    cerrarEscaneres();
     setVistaActual(vista);
     setMenuAbierto(false);
   };
@@ -211,7 +563,7 @@ function App() {
   };
 
   const cerrarSesion = () => {
-    limpiarEscaneres();
+    cerrarEscaneres();
     setLogeado(false);
     setEsSuperAdmin(false);
     setUsuario('');
@@ -224,7 +576,6 @@ function App() {
     setTransacciones([]);
     setProductos([]);
     setCarrito([]);
-    setTotalPOS(0);
     setCreditos([]);
     setCreditoSeleccionado(null);
     setAbonosCredito([]);
@@ -424,118 +775,57 @@ function App() {
     }
   };
 
-  const agregarAlCarrito = (prod) => {
+  const agregarAlCarrito = (prod, { silencioso = false } = {}) => {
     const existe = carrito.find((item) => item.id === prod.id);
     if (existe) {
-      if (existe.cantidad >= prod.stock) return alert('No hay más stock');
-      setCarrito(carrito.map((item) => (item.id === prod.id ? { ...item, cantidad: item.cantidad + 1 } : item)));
+      if (existe.cantidad >= prod.stock) {
+        if (!silencioso) alert('No hay más stock');
+        return false;
+      }
+      setCarrito((prev) =>
+        prev.map((item) => (item.id === prod.id ? { ...item, cantidad: item.cantidad + 1 } : item))
+      );
     } else {
-      if (prod.stock < 1) return alert('Sin stock');
-      setCarrito([...carrito, { ...prod, cantidad: 1 }]);
+      if (prod.stock < 1) {
+        if (!silencioso) alert('Sin stock');
+        return false;
+      }
+      setCarrito((prev) => [...prev, { ...prod, cantidad: 1 }]);
     }
-    setTotalPOS(+(totalPOS + parseFloat(prod.precio_venta)).toFixed(2));
+    return true;
   };
 
   const disminuirDelCarrito = (prod) => {
-    const existe = carrito.find((item) => item.id === prod.id);
-    if (existe && existe.cantidad > 1) {
-      setCarrito(carrito.map((item) => (item.id === prod.id ? { ...item, cantidad: item.cantidad - 1 } : item)));
-      setTotalPOS(Math.max(0, +(totalPOS - parseFloat(prod.precio_venta)).toFixed(2)));
-    }
+    setCarrito((prev) =>
+      prev.map((item) =>
+        item.id === prod.id && item.cantidad > 1 ? { ...item, cantidad: item.cantidad - 1 } : item
+      )
+    );
   };
 
   const eliminarDelCarrito = (prod) => {
-    const existe = carrito.find((item) => item.id === prod.id);
-    if (existe) {
-      setCarrito(carrito.filter((item) => item.id !== prod.id));
-      setTotalPOS(Math.max(0, +(totalPOS - parseFloat(existe.precio_venta) * existe.cantidad).toFixed(2)));
+    setCarrito((prev) => prev.filter((item) => item.id !== prod.id));
+  };
+
+  const procesarCodigoPOS = (codigo) => {
+    const limpio = codigo.trim();
+    const encontrado = productos.find(
+      (p) => p.codigo && p.codigo.toLowerCase() === limpio.toLowerCase()
+    );
+    if (!encontrado) {
+      setFeedbackScan({ tipo: 'error', texto: `Código no encontrado: ${limpio}` });
+      return false;
     }
-  };
-
-  const iniciarEscannerPOS = () => {
-    setEscaneandoPOS(true);
-    setTimeout(() => {
-      const scanner = new Html5Qrcode('reader-pos');
-      scannerRef.current = scanner;
-      scanner
-        .start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: 250 },
-          (decodedText) => {
-            try {
-              if (scanner.isScanning) scanner.stop().catch(() => {});
-            } catch (e) {}
-            scannerRef.current = null;
-            setEscaneandoPOS(false);
-            const encontrado = productos.find(
-              (p) => p.codigo === decodedText || p.codigo.toLowerCase() === decodedText.toLowerCase()
-            );
-            if (encontrado) agregarAlCarrito(encontrado);
-            else alert('Código no encontrado.');
-          },
-          () => {}
-        )
-        .catch(() => {
-          alert('No se pudo abrir cámara.');
-          scannerRef.current = null;
-          setEscaneandoPOS(false);
-        });
-    }, 100);
-  };
-
-  const detenerEscanner = () => {
-    try {
-      if (scannerRef.current) {
-        if (scannerRef.current.isScanning) {
-          scannerRef.current.stop().catch(() => {});
-        }
-        scannerRef.current = null;
-      }
-    } catch (e) {
-      scannerRef.current = null;
+    const ok = agregarAlCarrito(encontrado, { silencioso: true });
+    if (ok) {
+      setFeedbackScan({
+        tipo: 'ok',
+        texto: `Agregado: ${encontrado.nombre} ($${encontrado.precio_venta})`
+      });
+      return true;
     }
-    setEscaneandoPOS(false);
-  };
-
-  const iniciarEscannerInv = () => {
-    setEscaneandoInv(true);
-    setTimeout(() => {
-      const scanner = new Html5Qrcode('reader-inv');
-      scannerInvRef.current = scanner;
-      scanner
-        .start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: 250 },
-          (decodedText) => {
-            try {
-              if (scanner.isScanning) scanner.stop().catch(() => {});
-            } catch (e) {}
-            scannerInvRef.current = null;
-            setEscaneandoInv(false);
-            setFormCrear((prev) => ({ ...prev, codigo: decodedText }));
-          },
-          () => {}
-        )
-        .catch(() => {
-          alert('No se pudo abrir cámara.');
-          scannerInvRef.current = null;
-          setEscaneandoInv(false);
-        });
-    }, 100);
-  };
-
-  const detenerEscannerInv = () => {
-    try {
-      if (scannerInvRef.current) {
-        if (scannerInvRef.current.isScanning) {
-          scannerInvRef.current.stop().catch(() => {});
-        }
-        scannerInvRef.current = null;
-      }
-    } catch (e) {
-      scannerInvRef.current = null;
-    }
-    setEscaneandoInv(false);
+    setFeedbackScan({ tipo: 'error', texto: `Sin más stock: ${encontrado.nombre}` });
+    return false;
   };
 
   const procesarVenta = async () => {
@@ -548,7 +838,6 @@ function App() {
       precio_unitario: i.precio_venta
     }));
 
-    // Si es Fiado / Crédito Personal
     if (formaPagoPOS === 'Fiado / Crédito') {
       if (!datosFiadoPOS.cliente_nombre.trim()) {
         return alert('Ingresa el nombre del cliente para registrar el fiado.');
@@ -572,7 +861,6 @@ function App() {
       if (res.ok) {
         alert(`Fiado registrado a nombre de ${datosFiadoPOS.cliente_nombre}`);
         setCarrito([]);
-        setTotalPOS(0);
         setDatosFiadoPOS({
           cliente_nombre: '',
           cliente_telefono: '',
@@ -588,7 +876,6 @@ function App() {
       return;
     }
 
-    // Venta normal de contado
     const res = await fetchAPI('transacciones', 'POST', {
       tipo: 'Ingreso',
       categoria: 'Ventas de Mercancía',
@@ -601,7 +888,6 @@ function App() {
     if (res.ok) {
       alert('Venta cobrada con éxito');
       setCarrito([]);
-      setTotalPOS(0);
       cargarTransacciones();
       cargarProductos();
     }
@@ -1049,7 +1335,6 @@ function App() {
       </aside>
 
       <main className="panel-content">
-        {/* BARRA SUPERIOR FIJA ESTILO APP NATIVA */}
         <div className="app-topbar">
           <button type="button" className="topbar-menu-btn" onClick={() => setMenuAbierto(true)} aria-label="Abrir menú">
             <Menu size={22} />
@@ -1209,7 +1494,10 @@ function App() {
               <button
                 type="button"
                 className={subInventario === 'crear' ? 'tab-btn activo' : 'tab-btn'}
-                onClick={() => setSubInventario('crear')}
+                onClick={() => {
+                  setSubInventario('crear');
+                  setEscaneandoInv(false);
+                }}
               >
                 <Plus size={16} />
                 <span>Crear</span>
@@ -1217,7 +1505,10 @@ function App() {
               <button
                 type="button"
                 className={subInventario === 'restock' ? 'tab-btn activo' : 'tab-btn'}
-                onClick={() => setSubInventario('restock')}
+                onClick={() => {
+                  setSubInventario('restock');
+                  setEscaneandoInv(false);
+                }}
               >
                 <PackagePlus size={16} />
                 <span>Restock</span>
@@ -1225,7 +1516,10 @@ function App() {
               <button
                 type="button"
                 className={subInventario === 'precios' ? 'tab-btn activo' : 'tab-btn'}
-                onClick={() => setSubInventario('precios')}
+                onClick={() => {
+                  setSubInventario('precios');
+                  setEscaneandoInv(false);
+                }}
               >
                 <Tag size={16} />
                 <span>Precios</span>
@@ -1235,16 +1529,17 @@ function App() {
             {subInventario === 'crear' && (
               <form onSubmit={crearProducto} className="grid-form">
                 {escaneandoInv && (
-                  <div className="scanner-box" style={{ gridColumn: '1 / -1' }}>
-                    <div id="reader-inv" style={{ width: '100%', maxWidth: '400px', margin: '0 auto' }} />
-                    <button
-                      type="button"
-                      className="btn-quitar"
-                      style={{ marginTop: '10px' }}
-                      onClick={detenerEscannerInv}
-                    >
-                      <X size={15} /> Cancelar
-                    </button>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <BarcodeScanner
+                      titulo="Escanear código de barras"
+                      permitirContinuo={false}
+                      inicialContinuo={false}
+                      onScan={(codigo) => {
+                        setFormCrear((prev) => ({ ...prev, codigo }));
+                        return true;
+                      }}
+                      onClose={() => setEscaneandoInv(false)}
+                    />
                   </div>
                 )}
 
@@ -1260,10 +1555,22 @@ function App() {
                   <button
                     type="button"
                     className="btn-editar"
-                    onClick={escaneandoInv ? detenerEscannerInv : iniciarEscannerInv}
+                    onClick={() => {
+                      desbloquearAudio();
+                      setEscaneandoInv((prev) => !prev);
+                    }}
                   >
-                    <Camera size={16} />
-                    <span>Escanear</span>
+                    {escaneandoInv ? (
+                      <>
+                        <X size={16} />
+                        <span>Cerrar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Camera size={16} />
+                        <span>Escanear</span>
+                      </>
+                    )}
                   </button>
                 </div>
 
@@ -1445,7 +1752,11 @@ function App() {
                 <button
                   type="button"
                   className="btn-editar"
-                  onClick={escaneandoPOS ? detenerEscanner : iniciarEscannerPOS}
+                  onClick={() => {
+                    desbloquearAudio();
+                    setFeedbackScan(null);
+                    setEscaneandoPOS((prev) => !prev);
+                  }}
                 >
                   {escaneandoPOS ? (
                     <>
@@ -1460,19 +1771,34 @@ function App() {
               </div>
 
               {escaneandoPOS && (
-                <div className="scanner-box">
-                  <div id="reader-pos" style={{ width: '100%', maxWidth: '400px', margin: '0 auto' }} />
-                </div>
+                <BarcodeScanner
+                  titulo="Escáner rápido POS"
+                  permitirContinuo={true}
+                  inicialContinuo={true}
+                  feedback={feedbackScan}
+                  onScan={procesarCodigoPOS}
+                  onClose={() => {
+                    setEscaneandoPOS(false);
+                    setFeedbackScan(null);
+                  }}
+                />
               )}
 
               <div className="search-input-wrap">
                 <Search size={18} className="search-icon" />
                 <input
                   type="text"
-                  placeholder="Buscar por nombre o código..."
+                  placeholder="Buscar o escanear con lector USB y presionar Enter..."
                   className="input-field search-field"
                   value={busquedaPOS}
                   onChange={(e) => setBusquedaPOS(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && busquedaPOS.trim() !== '') {
+                      e.preventDefault();
+                      const ok = procesarCodigoPOS(busquedaPOS);
+                      if (ok) setBusquedaPOS('');
+                    }
+                  }}
                 />
               </div>
 
@@ -1513,7 +1839,6 @@ function App() {
                 </select>
               </div>
 
-              {/* DATOS DEL CLIENTE CUANDO SE ELIGE FIADO / CRÉDITO */}
               {formaPagoPOS === 'Fiado / Crédito' && (
                 <div className="fiado-pos-box">
                   <div className="fiado-pos-header">
@@ -1660,7 +1985,6 @@ function App() {
               </button>
             </div>
 
-            {/* Tarjetas Resumen de Créditos */}
             <div className="dashboard-cards" style={{ marginTop: '16px', marginBottom: '20px' }}>
               <div className="dash-card card-naranja">
                 <div className="dash-card-head">
@@ -1686,7 +2010,6 @@ function App() {
               </div>
             </div>
 
-            {/* Formulario Nuevo Crédito Manual */}
             {mostrarFormCreditoManual && (
               <form onSubmit={crearCreditoManual} className="grid-form fiado-manual-form">
                 <input
@@ -1745,7 +2068,6 @@ function App() {
               </form>
             )}
 
-            {/* Filtros y Buscador */}
             <div className="filtros-container">
               <button
                 type="button"
@@ -1781,7 +2103,6 @@ function App() {
               />
             </div>
 
-            {/* Tarjetas de Deudores */}
             <div className="creditos-grid">
               {creditosFiltrados.length === 0 ? (
                 <p className="module-subtitle">No hay registros en esta categoría.</p>
@@ -1862,7 +2183,6 @@ function App() {
               )}
             </div>
 
-            {/* MODAL DE ABONOS E HISTORIAL DEL CRÉDITO */}
             {creditoSeleccionado && (
               <div className="modal-overlay" onClick={() => setCreditoSeleccionado(null)}>
                 <div className="modal-card modal-credito" onClick={(e) => e.stopPropagation()}>
@@ -1899,7 +2219,6 @@ function App() {
                     </div>
                   </div>
 
-                  {/* Productos fiados (si vino de POS) */}
                   {Array.isArray(creditoSeleccionado.productos_json) &&
                     creditoSeleccionado.productos_json.length > 0 && (
                       <div className="productos-fiados-box">
@@ -1917,7 +2236,6 @@ function App() {
                       </div>
                     )}
 
-                  {/* Formulario para abonar */}
                   {creditoSeleccionado.estado === 'pendiente' && (
                     <form onSubmit={registrarAbono} className="abono-form-box">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
@@ -1975,7 +2293,6 @@ function App() {
                     </form>
                   )}
 
-                  {/* Historial de Abonos */}
                   <div style={{ marginTop: '18px' }}>
                     <h4 className="box-title" style={{ color: '#6a1b9a', fontSize: '14px' }}>
                       <History size={16} />
