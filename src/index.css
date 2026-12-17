@@ -1446,3 +1446,163 @@ body {
     z-index: 1000;
   }
 }
+
+/* ========================================================= */
+/* ESCÁNER RÁPIDO WEBASSEMBLY (barcode-detector)             */
+/* ========================================================= */
+.scanner-wasm-card {
+  background: #111827;
+  border-radius: 14px;
+  overflow: hidden;
+  padding: 0;
+  margin-bottom: 14px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.scanner-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.scanner-title {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scanner-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scanner-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.scanner-chip-btn.activo {
+  background: #6a1b9a;
+  border-color: #c084fc;
+}
+
+.scanner-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(239, 68, 68, 0.85);
+  color: #ffffff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.scanner-viewport {
+  position: relative;
+  width: 100%;
+  height: 240px;
+  background: #000000;
+  overflow: hidden;
+}
+
+.scanner-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.scanner-guide {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 82%;
+  height: 50%;
+  max-height: 135px;
+  transform: translate(-50%, -50%);
+  border: 2.5px solid rgba(255, 255, 255, 0.9);
+  border-radius: 12px;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  transition: border-color 0.15s ease;
+  overflow: hidden;
+}
+
+.scanner-guide.guide-ok {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35), 0 0 18px rgba(34, 197, 94, 0.8);
+}
+
+.scanner-guide.guide-error {
+  border-color: #ef4444;
+  box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35), 0 0 18px rgba(239, 68, 68, 0.8);
+}
+
+.scanner-laser {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #c084fc, #ffffff, #c084fc, transparent);
+  top: 50%;
+  animation: bodex-laser 1.8s ease-in-out infinite;
+}
+
+@keyframes bodex-laser {
+  0%, 100% { top: 22%; opacity: 0.7; }
+  50% { top: 78%; opacity: 1; }
+}
+
+.scanner-loading-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(17, 24, 39, 0.78);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  padding: 16px;
+}
+
+.scanner-status-bar {
+  padding: 8px 12px;
+  text-align: center;
+  background: #1f2937;
+}
+
+.scanner-msg {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #d1d5db;
+}
+
+.scanner-msg-ok {
+  color: #4ade80;
+}
+
+.scanner-msg-error {
+  color: #f87171;
+}
